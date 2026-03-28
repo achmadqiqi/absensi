@@ -9,21 +9,21 @@ const OFFICE_COORDINATES = {
   lng: 111.98661283746083
 };
 
-const ATTENDANCE_RADIUS_METERS = 10;
+const ATTENDANCE_RADIUS_METERS = 25;
 const GOOGLE_SHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycby44Lw7jgQBafFJZvrwnrS2kDFCMG0GR2-hh4vipp5o8dXELccmL5xiMwWcKDzNIHtRKA/exec";
 
 const AttendanceCard = () => {
   const location = useGeolocation();
   const [distance, setDistance] = useState(null);
   const [isInRange, setIsInRange] = useState(false);
-  
+
   const [employeeId, setEmployeeId] = useState('');
   const [employeeName, setEmployeeName] = useState('');
-  
+
   const [isLoading, setIsLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Memuat Lokasi...');
   const [alertState, setAlertState] = useState(null); // { type: 'success' | 'error', text: '' }
-  
+
   const [todayLog, setTodayLog] = useState({ datang: null, pulang: null });
 
   // Load specific log for current ID
@@ -36,11 +36,11 @@ const AttendanceCard = () => {
     if (logsData) {
       const logs = JSON.parse(logsData);
       const today = new Date().toLocaleDateString();
-      
+
       const userLogs = logs.filter(log => log.id === id && log.date === today);
       const datangLog = userLogs.find(l => l.type === 'Datang');
       const pulangLog = userLogs.find(l => l.type === 'Pulang');
-      
+
       setTodayLog({
         datang: datangLog ? datangLog.time : null,
         pulang: pulangLog ? pulangLog.time : null
@@ -85,10 +85,10 @@ const AttendanceCard = () => {
         OFFICE_COORDINATES.lat,
         OFFICE_COORDINATES.lng
       );
-      
+
       const roundedDist = Math.round(dist);
       setDistance(roundedDist);
-      
+
       if (roundedDist <= ATTENDANCE_RADIUS_METERS) {
         setIsInRange(true);
         setStatusMessage('Terkoneksi - Di dalam area kantor.');
@@ -130,7 +130,7 @@ const AttendanceCard = () => {
           longitude: location.coordinates.lng,
           jarak: distance
         };
-        
+
         await fetch(GOOGLE_SHEET_WEBHOOK, {
           method: "POST",
           body: JSON.stringify(payload),
@@ -138,9 +138,9 @@ const AttendanceCard = () => {
         });
         // Ignoring specific response logic for text/plain due to opaque responses
       } catch (error) {
-         if (error.name !== 'SyntaxError') {
-           console.error("G-Sheet Sync error:", error);
-         }
+        if (error.name !== 'SyntaxError') {
+          console.error("G-Sheet Sync error:", error);
+        }
       }
     }
 
@@ -152,7 +152,7 @@ const AttendanceCard = () => {
 
     // Update specific UI state
     setTodayLog(prev => ({ ...prev, [type.toLowerCase()]: timeStr }));
-    
+
     // Notification Output
     setAlertState({ type: 'success', text: `Absen Berhasil: ${type} tercatat pada ${timeStr}` });
     setIsLoading(false);
@@ -174,9 +174,9 @@ const AttendanceCard = () => {
   return (
     <div className="card">
       <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-        <img 
-          src="/ragapool-logo.png" 
-          alt="Ragapool Logo" 
+        <img
+          src="/ragapool-logo.png"
+          alt="Ragapool Logo"
           style={{ width: '180px', height: 'auto', objectFit: 'contain' }}
         />
       </div>
@@ -185,7 +185,7 @@ const AttendanceCard = () => {
         <span className="status-dot"></span>
         {isInRange ? "Lokasi Valid" : (!location.loaded ? "Mencari Sinyal GPS..." : "Peringatan Jarak")}
       </div>
-      
+
       {/* Alert Banner */}
       {alertState && (
         <div className={`alert-banner ${alertState.type}`}>
@@ -208,10 +208,10 @@ const AttendanceCard = () => {
 
       <div className="form-group">
         <label className="form-label">Nama Karyawan</label>
-        <div 
-          style={{ 
-            padding: '0.75rem 1rem', 
-            background: 'var(--bg-color)', 
+        <div
+          style={{
+            padding: '0.75rem 1rem',
+            background: 'var(--bg-color)',
             borderRadius: 'var(--radius-md)',
             border: '1px dashed rgba(255,255,255,0.2)',
             minHeight: '46px',
@@ -236,11 +236,11 @@ const AttendanceCard = () => {
           </span>
         </div>
         <div className="info-item">
-          <span className="info-label">Batas Mak</span>
+          <span className="info-label">Batas Max</span>
           <span className="info-value">{ATTENDANCE_RADIUS_METERS} m</span>
         </div>
       </div>
-      
+
       {employeeName && (
         <div className="mini-log" style={{ margin: '1rem 0', padding: '1rem', background: 'var(--surface-light)', borderRadius: 'var(--radius-md)' }}>
           <h4 style={{ fontSize: '0.85rem', marginBottom: '0.5rem', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Log Absen Hari Ini</h4>
@@ -254,20 +254,20 @@ const AttendanceCard = () => {
       )}
 
       <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
-        <button 
-          className="btn-primary" 
+        <button
+          className="btn-primary"
           onClick={() => processAttendance('Datang')}
           disabled={isLoading || !employeeName || todayLog.datang != null} // Disable if already checked in
         >
           {isLoading ? <span className="spinner"></span> : null}
           DATANG
         </button>
-        
-        <button 
-          className="btn-primary" 
+
+        <button
+          className="btn-primary"
           onClick={() => processAttendance('Pulang')}
           disabled={isLoading || !employeeName || todayLog.pulang != null || !todayLog.datang} // Disable if checked out, or didn't check in
-          style={{ 
+          style={{
             background: (!employeeName || !todayLog.datang || todayLog.pulang) ? 'var(--surface-light)' : 'var(--warning-color)',
             color: (!employeeName || !todayLog.datang || todayLog.pulang) ? 'var(--text-secondary)' : '#fff',
           }}
@@ -275,6 +275,91 @@ const AttendanceCard = () => {
           {isLoading && todayLog.datang ? <span className="spinner"></span> : null}
           PULANG
         </button>
+      </div>
+
+      {/* ── Aturan Absensi ── */}
+      <div style={{
+        marginTop: '1.75rem',
+        borderRadius: 'var(--radius-md)',
+        overflow: 'hidden',
+        border: '1px solid rgba(99,102,241,0.2)',
+      }}>
+        {/* Header */}
+        <div style={{
+          background: 'linear-gradient(135deg, rgba(99,102,241,0.15), rgba(139,92,246,0.15))',
+          padding: '0.65rem 1rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+          borderBottom: '1px solid rgba(99,102,241,0.15)',
+        }}>
+          <span style={{ fontSize: '1rem' }}>📋</span>
+          <span style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--primary-light)', letterSpacing: '0.03em' }}>
+            ATURAN ABSENSI
+          </span>
+        </div>
+
+        {/* Body */}
+        <div style={{ padding: '0.85rem 1rem', background: 'rgba(255,255,255,0.02)' }}>
+
+          {/* Jam Kerja */}
+          <p style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
+            Jam Kerja
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem', marginBottom: '0.85rem' }}>
+            {[
+              { hari: 'Senin – Jumat', jam: '08:00 – 16:00', icon: '🗓️' },
+              { hari: 'Sabtu',         jam: '07:00 – 12:00', icon: '🗓️' },
+            ].map(r => (
+              <div key={r.hari} style={{
+                background: 'var(--surface-light)',
+                borderRadius: 'var(--radius-md)',
+                padding: '0.5rem 0.75rem',
+              }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginBottom: '0.15rem' }}>{r.hari}</div>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'monospace' }}>{r.jam}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Ketentuan */}
+          <p style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
+            Ketentuan Kehadiran
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            {[
+              { icon: '✅', color: '#10b981', text: 'Absen masuk paling lambat 15 menit setelah jam masuk' },
+              { icon: '✅', color: '#10b981', text: 'Absen pulang minimal 15 menit sebelum jam pulang' },
+              { icon: '❌', color: '#ef4444', text: 'Kehadiran tidak tercatat jika melewati batas toleransi' },
+              { icon: '📍', color: '#6366f1', text: `Wajib berada dalam radius ${ATTENDANCE_RADIUS_METERS} meter dari kantor` },
+            ].map((item, i) => (
+              <div key={i} style={{
+                display: 'flex', alignItems: 'flex-start', gap: '0.5rem',
+                padding: '0.4rem 0.6rem',
+                background: 'var(--surface-light)',
+                borderRadius: 'calc(var(--radius-md) - 2px)',
+                borderLeft: `3px solid ${item.color}`,
+              }}>
+                <span style={{ fontSize: '0.8rem', flexShrink: 0, marginTop: '0.05rem' }}>{item.icon}</span>
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>{item.text}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Libur */}
+          <div style={{
+            marginTop: '0.6rem', padding: '0.4rem 0.75rem',
+            background: 'rgba(245,158,11,0.08)',
+            borderRadius: 'calc(var(--radius-md) - 2px)',
+            border: '1px solid rgba(245,158,11,0.2)',
+            display: 'flex', alignItems: 'center', gap: '0.5rem',
+          }}>
+            <span style={{ fontSize: '0.8rem' }}>🏖️</span>
+            <span style={{ fontSize: '0.75rem', color: 'var(--warning-color)' }}>
+              Minggu & hari libur nasional: <strong>tidak ada absensi</strong>
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );
