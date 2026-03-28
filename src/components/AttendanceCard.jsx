@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import useGeolocation from '../hooks/useGeolocation';
 import { getDistance } from '../utils/geo';
+import { sendRecapToSheet } from '../utils/recap';
 
 const OFFICE_COORDINATES = {
-  // Raga Pool - Jl. Dr. Sahardjo No.58, Campurejo, Kota Kediri, Jawa Timur
-  lat: -7.8236888,
-  lng: 111.9867236
+  // Koordinat disesuaikan dengan posisi device aktual - Raga Pool, Kediri
+  lat: -7.823657756374176,
+  lng: 111.98661283746083
 };
 
 const ATTENDANCE_RADIUS_METERS = 10;
@@ -155,6 +156,10 @@ const AttendanceCard = () => {
     // Notification Output
     setAlertState({ type: 'success', text: `Absen Berhasil: ${type} tercatat pada ${timeStr}` });
     setIsLoading(false);
+
+    // 3. Auto-sync rekap ke Sheet2 & beritahu komponen Rekap
+    sendRecapToSheet();
+    window.dispatchEvent(new Event('attendance_updated'));
 
     // Auto clear alert
     setTimeout(() => setAlertState(null), 5000);
