@@ -10,7 +10,7 @@ const OFFICE_COORDINATES = {
 };
 
 const ATTENDANCE_RADIUS_METERS = 25;
-const GOOGLE_SHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycby44Lw7jgQBafFJZvrwnrS2kDFCMG0GR2-hh4vipp5o8dXELccmL5xiMwWcKDzNIHtRKA/exec";
+const GOOGLE_SHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbyvB0ApXUXXGd_WMyNcZS4nvUzCGkEtyNOdg_-n-0DEKQtxupN9HfJJRQqScjd0_qh6kg/exec";
 
 const AttendanceCard = () => {
   const location = useGeolocation();
@@ -25,6 +25,24 @@ const AttendanceCard = () => {
   const [alertState, setAlertState] = useState(null); // { type: 'success' | 'error', text: '' }
 
   const [todayLog, setTodayLog] = useState({ datang: null, pulang: null });
+
+  // Ambil data karyawan terbaru dari Sheet 3 setiap kali aplikasi diakses
+  useEffect(() => {
+    const fetchEmployees = async () => {
+      if (GOOGLE_SHEET_WEBHOOK === "MASUKKAN_URL_WEB_APP_GOOGLE_SCRIPT_DI_SINI") return;
+      try {
+        const response = await fetch(`${GOOGLE_SHEET_WEBHOOK}?action=getEmployees`);
+        const result = await response.json();
+        if (result.status === 'ok' && result.employees) {
+          localStorage.setItem('employees', JSON.stringify(result.employees));
+        }
+      } catch (err) {
+        console.error("Gagal memuat data karyawan dari Google Sheet", err);
+      }
+    };
+    fetchEmployees();
+  }, []);
+
 
   // Load specific log for current ID
   const loadDailyLog = (id) => {

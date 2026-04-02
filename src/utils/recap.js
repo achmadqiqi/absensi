@@ -9,7 +9,7 @@ const WORK_SCHEDULE = {
 };
 const LATE_TOLERANCE = 15; // menit
 const GOOGLE_SHEET_WEBHOOK =
-  'https://script.google.com/macros/s/AKfycby44Lw7jgQBafFJZvrwnrS2kDFCMG0GR2-hh4vipp5o8dXELccmL5xiMwWcKDzNIHtRKA/exec';
+  'https://script.google.com/macros/s/AKfycbyvB0ApXUXXGd_WMyNcZS4nvUzCGkEtyNOdg_-n-0DEKQtxupN9HfJJRQqScjd0_qh6kg/exec';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const toMinutes = (timeStr) => {

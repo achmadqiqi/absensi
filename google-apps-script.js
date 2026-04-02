@@ -71,6 +71,30 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    // ── SYNC KARYAWAN → Sheet3 ───────────────────────────────
+    if (data.action === 'syncEmployees') {
+      const sheet3 = ss.getSheetByName('Sheet3') || ss.insertSheet('Sheet3');
+      
+      sheet3.clearContents();
+      
+      const header = ['ID Karyawan', 'Nama Lengkap'];
+      sheet3.getRange(1, 1, 1, header.length).setValues([header])
+        .setFontWeight('bold')
+        .setBackground('#1e293b')
+        .setFontColor('#ffffff');
+      
+      if (data.employees && data.employees.length > 0) {
+        const rows = data.employees.map(emp => [emp.id, emp.name]);
+        sheet3.getRange(2, 1, rows.length, header.length).setValues(rows);
+      }
+      
+      sheet3.autoResizeColumns(1, header.length);
+      
+      return ContentService
+        .createTextOutput(JSON.stringify({ status: 'ok', written: data.employees ? data.employees.length : 0 }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     // ── ABSENSI HARIAN → Sheet1 ──────────────────────────────
     const sheet1 = ss.getSheetByName('Sheet1') || ss.insertSheet('Sheet1');
 
@@ -100,6 +124,27 @@ function doPost(e) {
 }
 
 function doGet(e) {
+  if (e.parameter && e.parameter.action === 'getEmployees') {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet3 = ss.getSheetByName('Sheet3');
+    if (!sheet3) {
+      return ContentService.createTextOutput(JSON.stringify({ status: 'ok', employees: [] }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    const data = sheet3.getDataRange().getValues();
+    const employees = [];
+    if (data.length > 1) {
+      for (let i = 1; i < data.length; i++) {
+        if (data[i][0]) {
+          employees.push({ id: data[i][0].toString(), name: data[i][1].toString() });
+        }
+      }
+    }
+    return ContentService.createTextOutput(JSON.stringify({ status: 'ok', employees: employees }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService
     .createTextOutput('Presensi API is running.')
     .setMimeType(ContentService.MimeType.TEXT);

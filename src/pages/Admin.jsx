@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import AdminLogin from '../components/AdminLogin';
 import AttendanceRecap from '../components/AttendanceRecap';
 
 const ADMIN_PASSWORD_KEY = 'admin_password';
+
+const GOOGLE_SHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbyvB0ApXUXXGd_WMyNcZS4nvUzCGkEtyNOdg_-n-0DEKQtxupN9HfJJRQqScjd0_qh6kg/exec";
+
 
 const TABS = [
   { key: 'karyawan', label: '👤 Data Karyawan' },
@@ -21,14 +24,62 @@ const Admin = () => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [pwMsg, setPwMsg] = useState('');
+  const [isFetching, setIsFetching] = useState(false);
+
+  // PENTING: useEffect harus SEBELUM conditional return agar tidak melanggar Rules of Hooks
+  useEffect(() => {
+    if (!isAuthenticated) return; // Hanya fetch jika sudah login
+    const fetchEmployees = async () => {
+      setIsFetching(true);
+      console.log('[Admin] 🚀 Mulai fetch data karyawan dari Sheet 3...');
+      console.log('[Admin] 🔗 URL:', `${GOOGLE_SHEET_WEBHOOK}?action=getEmployees`);
+      try {
+        const response = await fetch(`${GOOGLE_SHEET_WEBHOOK}?action=getEmployees`);
+        console.log('[Admin] 📡 Response status:', response.status, response.ok ? 'OK' : 'GAGAL');
+        const text = await response.text();
+        console.log('[Admin] 📄 Raw response:', text);
+        let result;
+        try {
+          result = JSON.parse(text);
+        } catch {
+          console.error('[Admin] ❌ Respons bukan JSON valid. Kemungkinan script belum di-deploy versi baru.');
+          return;
+        }
+        console.log('[Admin] ✅ Parsed result:', result);
+        if (result.status === 'ok' && Array.isArray(result.employees)) {
+          console.log(`[Admin] 👥 Berhasil dapat ${result.employees.length} karyawan:`, result.employees);
+          setEmployees(result.employees);
+          localStorage.setItem('employees', JSON.stringify(result.employees));
+        } else {
+          console.warn('[Admin] ⚠️ Data tidak valid atau employees bukan array:', result);
+        }
+      } catch (err) {
+        console.error('[Admin] ❌ Fetch error:', err.message, err);
+      } finally {
+        setIsFetching(false);
+        console.log('[Admin] 🏁 Selesai fetch data karyawan.');
+      }
+    };
+    fetchEmployees();
+  }, [isAuthenticated]); // Jalankan ulang setiap kali user berhasil login
 
   if (!isAuthenticated) {
     return <AdminLogin onSuccess={() => setIsAuthenticated(true)} />;
   }
 
-  const saveToStorage = (updatedList) => {
+  const saveToStorage = async (updatedList) => {
     setEmployees(updatedList);
     localStorage.setItem('employees', JSON.stringify(updatedList));
+
+    try {
+      await fetch(GOOGLE_SHEET_WEBHOOK, {
+        method: "POST",
+        body: JSON.stringify({ action: 'syncEmployees', employees: updatedList }),
+        headers: { "Content-Type": "text/plain;charset=utf-8" }
+      });
+    } catch (err) {
+      console.error("Gagal sinkronisasi data karyawan ke Google Sheet", err);
+    }
   };
 
   const handleAdd = (e) => {
@@ -143,7 +194,10 @@ const Admin = () => {
             </form>
 
             <div style={{ padding: '1rem', background: 'var(--surface-light)', borderRadius: 'var(--radius-md)' }}>
-              <h3 style={{ fontSize: '1rem', marginBottom: '1rem' }}>Daftar Karyawan ({employees.length})</h3>
+              <h3 style={{ fontSize: '1rem', marginBottom: '1rem' }}>
+                Daftar Karyawan ({employees.length})
+                {isFetching && <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 400, marginLeft: '0.5rem' }}>⏳ Memuat dari Sheet...</span>}
+              </h3>
               {employees.length === 0 ? (
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
                   Belum ada data. Silakan tambah di atas.
