@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import useGeolocation from '../hooks/useGeolocation';
 import { getDistance } from '../utils/geo';
-import { sendRecapToSheet } from '../utils/recap';
+import { sendRecapToSheet, sendAttendanceToHrBackend, getHrApiUrl } from '../utils/recap';
+import { registerBiometrics, authenticateBiometrics, checkBiometricsSupport } from '../utils/biometrics';
 
 const OFFICE_COORDINATES = {
   // Koordinat disesuaikan dengan posisi device aktual - Raga Pool, Kediri
@@ -19,6 +20,10 @@ const AttendanceCard = () => {
 
   const [employeeId, setEmployeeId] = useState('');
   const [employeeName, setEmployeeName] = useState('');
+  const [employeesList, setEmployeesList] = useState(() => {
+    const saved = localStorage.getItem('employees');
+    return saved ? JSON.parse(saved) : [];
+  });
 
   const [isLoading, setIsLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Memuat Lokasi...');
@@ -26,15 +31,45 @@ const AttendanceCard = () => {
 
   const [todayLog, setTodayLog] = useState({ datang: null, pulang: null });
 
-  // Ambil data karyawan terbaru dari Sheet 3 setiap kali aplikasi diakses
+  // Biometrics state
+  const [isBiometricsSupported, setIsBiometricsSupported] = useState(false);
+  const [isBiometricsRegistered, setIsBiometricsRegistered] = useState(false);
+
+  // Check biometrics support on load
+  useEffect(() => {
+    checkBiometricsSupport().then(supported => {
+      setIsBiometricsSupported(supported);
+    });
+  }, []);
+
+  // Sync employees list from HR Database or fallback to Sheets
   useEffect(() => {
     const fetchEmployees = async () => {
+      try {
+        const baseUrl = getHrApiUrl();
+        const response = await fetch(`${baseUrl}/employees`);
+        const result = await response.json();
+        if (result && Array.isArray(result.data)) {
+          const mappedEmployees = result.data.map(emp => ({
+            id: emp.employee_code || emp.id,
+            name: emp.full_name
+          }));
+          localStorage.setItem('employees', JSON.stringify(mappedEmployees));
+          setEmployeesList(mappedEmployees);
+          return; // Selesai jika dari API HR sukses
+        }
+      } catch (err) {
+        console.warn("Gagal memuat dari API HR, mencoba dari Google Sheet...", err);
+      }
+
+      // Fallback ke Google Sheets
       if (GOOGLE_SHEET_WEBHOOK === "MASUKKAN_URL_WEB_APP_GOOGLE_SCRIPT_DI_SINI") return;
       try {
         const response = await fetch(`${GOOGLE_SHEET_WEBHOOK}?action=getEmployees`);
         const result = await response.json();
         if (result.status === 'ok' && result.employees) {
           localStorage.setItem('employees', JSON.stringify(result.employees));
+          setEmployeesList(result.employees);
         }
       } catch (err) {
         console.error("Gagal memuat data karyawan dari Google Sheet", err);
@@ -43,6 +78,18 @@ const AttendanceCard = () => {
     fetchEmployees();
   }, []);
 
+  // Update biometric registration status when employeeId changes
+  useEffect(() => {
+    const id = employeeId.trim();
+    if (id) {
+      const savedCredsRaw = localStorage.getItem('employee_biometrics') || '[]';
+      const savedCreds = JSON.parse(savedCredsRaw);
+      const isReg = savedCreds.some(c => c.employeeId === id);
+      setIsBiometricsRegistered(isReg);
+    } else {
+      setIsBiometricsRegistered(false);
+    }
+  }, [employeeId]);
 
   // Load specific log for current ID
   const loadDailyLog = (id) => {
@@ -53,7 +100,7 @@ const AttendanceCard = () => {
     const logsData = localStorage.getItem('attendance_logs');
     if (logsData) {
       const logs = JSON.parse(logsData);
-      const today = new Date().toLocaleDateString();
+      const today = new Date().toLocaleDateString('id-ID');
 
       const userLogs = logs.filter(log => log.id === id && log.date === today);
       const datangLog = userLogs.find(l => l.type === 'Datang');
@@ -70,24 +117,20 @@ const AttendanceCard = () => {
 
   // Watch for ID changes to find matches
   useEffect(() => {
-    const id = employeeId.trim();
+    const id = employeeId.trim().toUpperCase();
     if (id) {
-      const empData = localStorage.getItem('employees');
-      if (empData) {
-        const employees = JSON.parse(empData);
-        const match = employees.find(emp => emp.id === id);
-        if (match) {
-          setEmployeeName(match.name);
-          loadDailyLog(id);
-          return;
-        }
+      const match = employeesList.find(emp => emp.id.toUpperCase() === id);
+      if (match) {
+        setEmployeeName(match.name);
+        loadDailyLog(id);
+        return;
       }
     }
     setEmployeeName('');
     loadDailyLog('');
-  }, [employeeId]);
+  }, [employeeId, employeesList]);
 
-  // Handle GPS checks
+  // Watch for GPS changes
   useEffect(() => {
     if (location.error) {
       setStatusMessage(`Gagal mendeteksi lokasi: ${location.error.message}`);
@@ -117,7 +160,39 @@ const AttendanceCard = () => {
     }
   }, [location]);
 
-  // Generalized attendance submission
+  // Handle Biometrics Registration
+  const handleRegisterBiometrics = async () => {
+    if (!employeeId || !employeeName) return;
+    setIsLoading(true);
+    const result = await registerBiometrics(employeeId.trim().toUpperCase(), employeeName);
+    setIsLoading(false);
+    if (result.success) {
+      setIsBiometricsRegistered(true);
+      setAlertState({ type: 'success', text: 'Biometrik (Sidik Jari) berhasil didaftarkan di perangkat ini!' });
+    } else {
+      setAlertState({ type: 'error', text: `Pendaftaran biometrik gagal: ${result.error || 'Dibatalkan'}` });
+    }
+    setTimeout(() => setAlertState(null), 5000);
+  };
+
+  // Handle Biometrics Login
+  const handleBiometricsLogin = async () => {
+    setIsLoading(true);
+    setAlertState(null);
+    const result = await authenticateBiometrics();
+    setIsLoading(false);
+
+    if (result.success) {
+      setEmployeeId(result.employeeId);
+      setEmployeeName(result.employeeName);
+      setAlertState({ type: 'success', text: `Otentikasi Berhasil: Halo ${result.employeeName}!` });
+    } else {
+      setAlertState({ type: 'error', text: `Otentikasi biometrik gagal: ${result.error || 'Dibatalkan'}` });
+    }
+    setTimeout(() => setAlertState(null), 5000);
+  };
+
+  // Process attendance
   const processAttendance = async (type) => {
     if (!isInRange) {
       setAlertState({ type: 'error', text: 'Absen Gagal: Anda berada di luar radius kantor!' });
@@ -133,17 +208,19 @@ const AttendanceCard = () => {
     setAlertState(null);
 
     const now = new Date();
-    const timeStr = now.toLocaleTimeString();
-    const dateStr = now.toLocaleDateString();
+    const timeStr = now.toLocaleTimeString('id-ID');
+    const dateStr = now.toLocaleDateString('id-ID');
 
-    // 1. Send to Google Sheets (if webhook configured)
-    let gSheetSuccess = true;
+    // 1. Kirim ke API database aplikasi HR
+    await sendAttendanceToHrBackend(employeeName, type, timeStr, dateStr);
+
+    // 2. Kirim ke Google Sheets (jika dikonfigurasi)
     if (GOOGLE_SHEET_WEBHOOK !== "MASUKKAN_URL_WEB_APP_GOOGLE_SCRIPT_DI_SINI") {
       try {
         const payload = {
           waktu: now.toLocaleString('id-ID'),
           nama: employeeName,
-          tipe: type, // Datang or Pulang
+          tipe: type,
           latitude: location.coordinates.lat,
           longitude: location.coordinates.lng,
           jarak: distance
@@ -154,28 +231,25 @@ const AttendanceCard = () => {
           body: JSON.stringify(payload),
           headers: { "Content-Type": "text/plain;charset=utf-8" }
         });
-        // Ignoring specific response logic for text/plain due to opaque responses
       } catch (error) {
-        if (error.name !== 'SyntaxError') {
-          console.error("G-Sheet Sync error:", error);
-        }
+        console.warn("G-Sheet Sync error:", error);
       }
     }
 
-    // 2. Save locally
-    const logEntry = { id: employeeId.trim(), name: employeeName, type, time: timeStr, date: dateStr };
+    // 3. Simpan secara lokal
+    const logEntry = { id: employeeId.trim().toUpperCase(), name: employeeName, type, time: timeStr, date: dateStr };
     const existingLogs = JSON.parse(localStorage.getItem('attendance_logs') || '[]');
     existingLogs.push(logEntry);
     localStorage.setItem('attendance_logs', JSON.stringify(existingLogs));
 
-    // Update specific UI state
+    // Update state log hari ini
     setTodayLog(prev => ({ ...prev, [type.toLowerCase()]: timeStr }));
 
-    // Notification Output
+    // Tampilkan pemberitahuan sukses
     setAlertState({ type: 'success', text: `Absen Berhasil: ${type} tercatat pada ${timeStr}` });
     setIsLoading(false);
 
-    // 3. Auto-sync rekap ke Sheet2 & beritahu komponen Rekap
+    // Kirim rekapitulasi sheet
     sendRecapToSheet();
     window.dispatchEvent(new Event('attendance_updated'));
 
@@ -196,7 +270,11 @@ const AttendanceCard = () => {
           src="/ragapool-logo.png"
           alt="Ragapool Logo"
           style={{ width: '180px', height: 'auto', objectFit: 'contain' }}
+          onError={(e) => {
+            e.target.style.display = 'none'; // Sembunyikan jika tidak ada file lokalnya
+          }}
         />
+        <h2 style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--text-primary)', marginTop: '0.5rem' }}>Portal Absensi GPS</h2>
       </div>
 
       <div className={`status-badge ${getStatusClass()}`}>
@@ -208,6 +286,32 @@ const AttendanceCard = () => {
       {alertState && (
         <div className={`alert-banner ${alertState.type}`}>
           {alertState.text}
+        </div>
+      )}
+
+      {/* Biometrics Login Button */}
+      {isBiometricsSupported && (
+        <div style={{ marginBottom: '1rem', textAlign: 'right' }}>
+          <button 
+            onClick={handleBiometricsLogin} 
+            disabled={isLoading}
+            className="btn-primary" 
+            style={{ 
+              display: 'inline-flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              gap: '0.4rem', 
+              width: 'auto', 
+              padding: '0.5rem 1rem', 
+              fontSize: '0.8rem',
+              background: 'rgba(99, 102, 241, 0.1)',
+              border: '1px solid rgba(99, 102, 241, 0.2)',
+              color: '#818cf8',
+              boxShadow: 'none'
+            }}
+          >
+            🔑 Login Sidik Jari
+          </button>
         </div>
       )}
 
@@ -229,16 +333,55 @@ const AttendanceCard = () => {
         <div
           style={{
             padding: '0.75rem 1rem',
-            background: 'var(--bg-color)',
+            background: 'var(--surface-light)',
             borderRadius: 'var(--radius-md)',
-            border: '1px dashed rgba(255,255,255,0.2)',
+            border: '1px dashed rgba(255,255,255,0.1)',
             minHeight: '46px',
-            color: employeeName ? 'var(--text-primary)' : 'var(--text-secondary)'
+            color: employeeName ? 'var(--text-primary)' : 'var(--text-secondary)',
+            fontWeight: employeeName ? '600' : 'normal',
+            display: 'flex',
+            alignItems: 'center'
           }}
         >
           {employeeName || "ID tidak terdaftar"}
         </div>
       </div>
+
+      {/* Biometrics Register Option */}
+      {employeeName && isBiometricsSupported && (
+        <div style={{ 
+          margin: '1rem 0', 
+          padding: '0.75rem', 
+          background: 'rgba(255,255,255,0.02)', 
+          borderRadius: 'var(--radius-md)', 
+          border: '1px solid rgba(255,255,255,0.05)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center'
+        }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+            {isBiometricsRegistered 
+              ? "Sidik jari terdaftar di perangkat ini." 
+              : "Daftarkan sidik jari untuk masuk cepat."}
+          </div>
+          <button
+            onClick={handleRegisterBiometrics}
+            disabled={isLoading}
+            style={{
+              padding: '0.35rem 0.75rem',
+              fontSize: '0.7rem',
+              fontWeight: '600',
+              borderRadius: '6px',
+              border: 'none',
+              cursor: 'pointer',
+              background: isBiometricsRegistered ? 'rgba(16, 185, 129, 0.1)' : 'var(--primary-color)',
+              color: isBiometricsRegistered ? 'var(--success-color)' : '#fff'
+            }}
+          >
+            {isBiometricsRegistered ? "Ubah/Daftar Lagi" : "Daftarkan Sidik Jari"}
+          </button>
+        </div>
+      )}
 
       <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
         <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
@@ -275,109 +418,38 @@ const AttendanceCard = () => {
         <button
           className="btn-primary"
           onClick={() => processAttendance('Datang')}
-          disabled={isLoading || !employeeName || todayLog.datang != null} // Disable if already checked in
+          disabled={isLoading || !employeeName || todayLog.datang != null || !isInRange}
         >
-          {isLoading ? <span className="spinner"></span> : null}
           DATANG
         </button>
 
         <button
           className="btn-primary"
           onClick={() => processAttendance('Pulang')}
-          disabled={isLoading || !employeeName || todayLog.pulang != null || !todayLog.datang} // Disable if checked out, or didn't check in
+          disabled={isLoading || !employeeName || todayLog.pulang != null || !todayLog.datang || !isInRange}
           style={{
-            background: (!employeeName || !todayLog.datang || todayLog.pulang) ? 'var(--surface-light)' : 'var(--warning-color)',
-            color: (!employeeName || !todayLog.datang || todayLog.pulang) ? 'var(--text-secondary)' : '#fff',
+            background: (!employeeName || !todayLog.datang || todayLog.pulang || !isInRange) ? 'var(--surface-light)' : 'var(--warning-color)',
+            color: (!employeeName || !todayLog.datang || todayLog.pulang || !isInRange) ? 'var(--text-secondary)' : '#fff',
           }}
         >
-          {isLoading && todayLog.datang ? <span className="spinner"></span> : null}
           PULANG
         </button>
       </div>
 
-      {/* ── Aturan Absensi ── */}
+      {/* Aturan Absensi */}
       <div style={{
         marginTop: '1.75rem',
-        borderRadius: 'var(--radius-md)',
-        overflow: 'hidden',
-        border: '1px solid rgba(99,102,241,0.2)',
+        paddingTop: '1.5rem',
+        borderTop: '1px solid rgba(255,255,255,0.05)',
+        fontSize: '0.78rem',
+        color: 'var(--text-secondary)',
+        lineHeight: '1.5',
+        textAlign: 'left'
       }}>
-        {/* Header */}
-        <div style={{
-          background: 'linear-gradient(135deg, rgba(99,102,241,0.15), rgba(139,92,246,0.15))',
-          padding: '0.65rem 1rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-          borderBottom: '1px solid rgba(99,102,241,0.15)',
-        }}>
-          <span style={{ fontSize: '1rem' }}>📋</span>
-          <span style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--primary-light)', letterSpacing: '0.03em' }}>
-            ATURAN ABSENSI
-          </span>
-        </div>
-
-        {/* Body */}
-        <div style={{ padding: '0.85rem 1rem', background: 'rgba(255,255,255,0.02)' }}>
-
-          {/* Jam Kerja */}
-          <p style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
-            Jam Kerja
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem', marginBottom: '0.85rem' }}>
-            {[
-              { hari: 'Senin – Jumat', jam: '08:00 – 16:00', icon: '🗓️' },
-              { hari: 'Sabtu',         jam: '07:00 – 12:00', icon: '🗓️' },
-            ].map(r => (
-              <div key={r.hari} style={{
-                background: 'var(--surface-light)',
-                borderRadius: 'var(--radius-md)',
-                padding: '0.5rem 0.75rem',
-              }}>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginBottom: '0.15rem' }}>{r.hari}</div>
-                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'monospace' }}>{r.jam}</div>
-              </div>
-            ))}
-          </div>
-
-          {/* Ketentuan */}
-          <p style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
-            Ketentuan Kehadiran
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-            {[
-              { icon: '✅', color: '#10b981', text: 'Absen masuk paling lambat 15 menit setelah jam masuk' },
-              { icon: '✅', color: '#10b981', text: 'Absen pulang minimal 15 menit sebelum jam pulang' },
-              { icon: '❌', color: '#ef4444', text: 'Kehadiran tidak tercatat jika melewati batas toleransi' },
-              { icon: '📍', color: '#6366f1', text: `Wajib berada dalam radius ${ATTENDANCE_RADIUS_METERS} meter dari kantor` },
-            ].map((item, i) => (
-              <div key={i} style={{
-                display: 'flex', alignItems: 'flex-start', gap: '0.5rem',
-                padding: '0.4rem 0.6rem',
-                background: 'var(--surface-light)',
-                borderRadius: 'calc(var(--radius-md) - 2px)',
-                borderLeft: `3px solid ${item.color}`,
-              }}>
-                <span style={{ fontSize: '0.8rem', flexShrink: 0, marginTop: '0.05rem' }}>{item.icon}</span>
-                <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>{item.text}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* Libur */}
-          <div style={{
-            marginTop: '0.6rem', padding: '0.4rem 0.75rem',
-            background: 'rgba(245,158,11,0.08)',
-            borderRadius: 'calc(var(--radius-md) - 2px)',
-            border: '1px solid rgba(245,158,11,0.2)',
-            display: 'flex', alignItems: 'center', gap: '0.5rem',
-          }}>
-            <span style={{ fontSize: '0.8rem' }}>🏖️</span>
-            <span style={{ fontSize: '0.75rem', color: 'var(--warning-color)' }}>
-              Minggu & hari libur nasional: <strong>tidak ada absensi</strong>
-            </span>
-          </div>
-        </div>
+        <strong style={{ display: 'block', color: 'var(--text-primary)', marginBottom: '0.4rem' }}>⚠️ Aturan Absensi:</strong>
+        1. Anda harus berada di **radius {ATTENDANCE_RADIUS_METERS} meter** dari Kantor Raga Pool.
+        <br />2. Nyalakan GPS berakurasi tinggi pada ponsel Anda.
+        <br />3. Hubungi administrator jika ID Karyawan Anda tidak terdaftar.
       </div>
     </div>
   );
