@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import useGeolocation from '../hooks/useGeolocation';
 import { getDistance } from '../utils/geo';
-import { sendRecapToSheet, sendAttendanceToHrBackend, getHrApiUrl } from '../utils/recap';
+import { sendRecapToSheet, sendAttendanceToHrBackend, getHrApiUrl, normalizeDateStr } from '../utils/recap';
 import { registerBiometrics, authenticateBiometrics, checkBiometricsSupport } from '../utils/biometrics';
 
 const OFFICE_COORDINATES = {
@@ -91,12 +91,38 @@ const AttendanceCard = () => {
     }
   }, [employeeId]);
 
-  // Load specific log for current ID
-  const loadDailyLog = (id) => {
-    if (!id) {
+  // Load specific log for current ID from API instead of localStorage
+  const loadDailyLog = async (id, name) => {
+    if (!id || !name) {
       setTodayLog({ datang: null, pulang: null });
       return;
     }
+    try {
+      const baseUrl = getHrApiUrl();
+      const response = await fetch(`${baseUrl}/time/attendance?search=${encodeURIComponent(name)}`);
+      const result = await response.json();
+      if (result && Array.isArray(result.data)) {
+        const today = new Date().toLocaleDateString('id-ID');
+        const todayNorm = normalizeDateStr(today);
+        
+        const todayEntry = result.data.find(log => {
+          const logDateNorm = normalizeDateStr(log.attendance_date);
+          return logDateNorm === todayNorm && log.employee_name === name;
+        });
+
+        if (todayEntry) {
+          setTodayLog({
+            datang: todayEntry.check_in || null,
+            pulang: todayEntry.check_out || null
+          });
+          return;
+        }
+      }
+    } catch (err) {
+      console.error("Gagal mengambil daily log dari API HR:", err);
+    }
+    
+    // Fallback to local storage
     const logsData = localStorage.getItem('attendance_logs');
     if (logsData) {
       const logs = JSON.parse(logsData);
@@ -122,12 +148,12 @@ const AttendanceCard = () => {
       const match = employeesList.find(emp => emp.id.toUpperCase() === id);
       if (match) {
         setEmployeeName(match.name);
-        loadDailyLog(id);
+        loadDailyLog(id, match.name);
         return;
       }
     }
     setEmployeeName('');
-    loadDailyLog('');
+    loadDailyLog('', '');
   }, [employeeId, employeesList]);
 
   // Watch for GPS changes
